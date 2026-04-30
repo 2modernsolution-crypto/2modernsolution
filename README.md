@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="GEO-SEO Claude Code Skill" width="900"/>
+  <img src="assets/banner.svg" alt="GEO-SEO Skill (Claude + Codex + Qwen)" width="900"/>
 </p>
 
 <p align="center">
@@ -26,6 +26,25 @@
 
 ---
 
+## New in This Version
+
+- Native install targets for **Claude Code**, **Codex CLI**, and **Qwen Code**
+- `GEO_INSTALL_TARGET` support for single-target or multi-target installs
+- Tested CLI-specific invocation flows instead of assuming one slash-command format everywhere
+- Shared GEO scripts, sub-skills, agents, and schema assets installed into each CLI's home
+
+---
+
+## CLI Support
+
+| CLI | Install Location | How to Invoke | Status |
+|-----|------------------|---------------|--------|
+| Claude Code | `~/.claude` | `/geo audit https://site.com` | Tested |
+| Codex CLI | `~/.codex` | `Use $geo and run a GEO audit for https://site.com` | Tested |
+| Qwen Code | `~/.qwen` | `/skills geo` → `geo` → `Run a GEO audit for https://site.com` | Tested |
+
+---
+
 ## Quick Start
 
 ### One-Command Install (macOS/Linux)
@@ -42,44 +61,24 @@ cd geo-seo-claude
 ./install.sh
 ```
 
-### Windows (Git Bash)
-
-Requires [Git for Windows](https://git-scm.com/downloads) which includes Git Bash.
+Optional target selection:
 
 ```bash
-# Option 1: One-command install (run from Git Bash, not PowerShell/CMD)
-curl -fsSL https://raw.githubusercontent.com/zubair-trabzada/geo-seo-claude/main/install-win.sh | bash
-
-# Option 2: Manual install
-git clone https://github.com/zubair-trabzada/geo-seo-claude.git
-cd geo-seo-claude
-./install-win.sh
+GEO_INSTALL_TARGET=qwen ./install.sh   # claude | codex | qwen | all | claude,qwen (default: all)
 ```
-
-> **Note:** Right-click the folder and select "Open Git Bash here", or open Git Bash and navigate to the directory. Do not use PowerShell or Command Prompt.
 
 ### Requirements
 
-- Python 3.8+ (on Debian/Ubuntu also `python3-venv`)
-- Claude Code CLI
+- Python 3.8+
+- Claude Code CLI, Codex CLI, and/or Qwen Code
 - Git
-- Optional: [`uv`](https://docs.astral.sh/uv/) — if present, the installer uses it for a faster dependency install
 - Optional: Playwright (for screenshots)
-
-### Isolated install
-
-Python dependencies are installed into a dedicated virtual environment at
-`~/.claude/skills/geo/.venv/`. Your system Python is **not** touched, and
-uninstalling the skill removes the venv together with the rest of the files.
-
-Skill and agent files reference that venv directly, so the tool works
-regardless of what `python3` resolves to on your `PATH`.
 
 ---
 
 ## Commands
 
-Open Claude Code and use these commands:
+In Claude Code, use these slash commands:
 
 | Command | What It Does |
 |---------|-------------|
@@ -96,6 +95,31 @@ Open Claude Code and use these commands:
 | `/geo report <url>` | Generate client-ready GEO report |
 | `/geo report-pdf` | Generate professional PDF report with charts & visualizations |
 
+In Codex CLI, use prompt-style commands with `$geo`, for example:
+
+- `Use $geo and run a GEO audit for https://site.com`
+- `Use $geo and run a quick GEO visibility snapshot for https://site.com`
+- `Use $geo and generate a client-ready GEO report for https://site.com`
+
+Important for Codex:
+
+- Restart the `codex` session after installing new skills so they are reloaded.
+- Do not use Claude-style slash commands like `/geo audit ...` in Codex.
+- In Codex, invoke the skill in a normal prompt with `$geo`.
+
+In Qwen Code, explicitly load and select the skill first, then ask for the task:
+
+- `/skills geo`
+- `geo`
+- `Run a GEO audit for https://site.com`
+- `Generate a client-ready GEO report for https://site.com`
+
+Important for Qwen:
+
+- On first run, Qwen may stop on an authentication screen. Complete the OAuth flow once.
+- `/skills geo` opens the GEO skill list. Select `geo` to load the main orchestrator skill.
+- After `geo` is active, ask for the specific task or website you want analyzed.
+
 ---
 
 ## Architecture
@@ -104,7 +128,7 @@ Open Claude Code and use these commands:
 geo-seo-claude/
 ├── geo/                          # Main skill orchestrator
 │   └── SKILL.md                  # Primary skill file with commands & routing
-├── skills/                       # 13 specialized sub-skills
+├── skills/                       # 11 specialized sub-skills
 │   ├── geo-audit/                # Full audit orchestration & scoring
 │   ├── geo-citability/           # AI citation readiness scoring
 │   ├── geo-crawlers/             # AI crawler access analysis
@@ -115,10 +139,7 @@ geo-seo-claude/
 │   ├── geo-technical/            # Technical SEO foundations
 │   ├── geo-content/              # Content quality & E-E-A-T
 │   ├── geo-report/               # Client-ready markdown report generation
-│   ├── geo-report-pdf/           # Professional PDF report with charts
-│   ├── geo-prospect/             # CRM-lite prospect pipeline management
-│   ├── geo-proposal/             # Auto-generate client proposals
-│   └── geo-compare/              # Monthly delta tracking & progress reports
+│   └── geo-report-pdf/           # Professional PDF report with charts
 ├── agents/                       # 5 parallel subagents
 │   ├── geo-ai-visibility.md      # GEO audit, citability, crawlers, brands
 │   ├── geo-platform-analysis.md  # Platform-specific optimization
@@ -146,28 +167,11 @@ geo-seo-claude/
 
 ---
 
-## Data Storage
-
-The CRM and reporting skills (`/geo prospect`, `/geo proposal`, `/geo compare`) store runtime data outside the Claude Code directory:
-
-```
-~/.geo-prospects/
-├── prospects.json              # Client/prospect pipeline data
-├── proposals/                  # Generated proposal documents
-│   └── <domain>-proposal-<date>.md
-└── reports/                    # Monthly delta reports
-    └── <domain>-monthly-<YYYY-MM>.md
-```
-
-This directory is **not removed** by the uninstaller — delete it manually if you no longer need your prospect data.
-
----
-
 ## How It Works
 
 ### Full Audit Flow
 
-When you run `/geo audit https://example.com`:
+When you run the GEO audit flow for `https://site.com`:
 
 1. **Discovery** — Fetches homepage, detects business type, crawls sitemap
 2. **Parallel Analysis** — Launches 5 subagents simultaneously:
@@ -214,6 +218,30 @@ Generates professional GEO reports in markdown or PDF format. PDF reports includ
 
 ---
 
+## Tested Flows
+
+### Claude Code
+
+```text
+/geo audit https://site.com
+```
+
+### Codex CLI
+
+```text
+Use $geo and run a GEO audit for https://site.com
+```
+
+### Qwen Code
+
+```text
+/skills geo
+geo
+Run a GEO audit for https://site.com
+```
+
+---
+
 ## Use Cases
 
 - **GEO Agencies** — Run client audits and generate deliverables
@@ -231,10 +259,28 @@ Generates professional GEO reports in markdown or PDF format. PDF reports includ
 ./uninstall.sh
 ```
 
+Optional target selection:
+
+```bash
+GEO_INSTALL_TARGET=qwen ./uninstall.sh   # claude | codex | qwen | all | claude,qwen (default: all)
+```
+
 Or manually:
 ```bash
-rm -rf ~/.claude/skills/geo ~/.claude/skills/geo-* ~/.claude/agents/geo-*.md
+rm -rf \
+  ~/.claude/skills/geo ~/.claude/skills/geo-* ~/.claude/agents/geo-*.md \
+  ~/.codex/skills/geo ~/.codex/skills/geo-* ~/.codex/agents/geo-*.md \
+  ~/.qwen/skills/geo ~/.qwen/skills/geo-* ~/.qwen/agents/geo-*.md
 ```
+
+---
+
+## Troubleshooting
+
+- **Codex does not recognize `geo`**: Restart `codex` after install and use `$geo` in a normal prompt, not `/geo ...`.
+- **Qwen asks for authentication**: Complete the Qwen OAuth flow on first launch, then rerun `/skills geo`, choose `geo`, and continue.
+- **You only want one CLI target**: Use `GEO_INSTALL_TARGET=claude`, `codex`, `qwen`, or a comma-separated list like `claude,qwen`.
+- **You want all supported CLIs**: Run `./install.sh` with no target override. Default is `all`.
 
 ---
 

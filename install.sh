@@ -2,24 +2,16 @@
 set -euo pipefail
 
 # ============================================================
-# GEO-SEO Claude Code Skill Installer
-# Installs the GEO-first SEO analysis tool for Claude Code
-# with an isolated Python virtual environment.
+# GEO-SEO Skill Installer
+# Installs the GEO-first SEO analysis tool for Claude Code, Codex CLI, and Qwen Code
 # ============================================================
 
 REPO_URL="https://github.com/zubair-trabzada/geo-seo-claude.git"
 CLAUDE_DIR="${HOME}/.claude"
-SKILLS_DIR="${CLAUDE_DIR}/skills"
-AGENTS_DIR="${CLAUDE_DIR}/agents"
-INSTALL_DIR="${SKILLS_DIR}/geo"
-VENV_DIR="${INSTALL_DIR}/.venv"
-VENV_PY="${VENV_DIR}/bin/python3"
-# Tilde-form path for patched references inside skill/agent .md files.
-# The tilde is intentionally kept literal — Claude Code's Bash expands
-# it when running the command later. Do NOT replace with $HOME here.
-# shellcheck disable=SC2088
-VENV_MD_PY='~/.claude/skills/geo/.venv/bin/python3'
+CODEX_DIR="${CODEX_HOME:-${HOME}/.codex}"
+QWEN_DIR="${QWEN_HOME:-${HOME}/.qwen}"
 TEMP_DIR=$(mktemp -d)
+GEO_INSTALL_TARGET="${GEO_INSTALL_TARGET:-all}"
 
 # Detect if running via curl pipe (no interactive input available)
 INTERACTIVE=true
@@ -37,28 +29,114 @@ NC='\033[0m' # No Color
 print_header() {
     echo ""
     echo -e "${BLUE}╔══════════════════════════════════════════╗${NC}"
-    echo -e "${BLUE}║   GEO-SEO Claude Code Skill Installer    ║${NC}"
+    echo -e "${BLUE}║      GEO-SEO Skill Installer             ║${NC}"
     echo -e "${BLUE}║   GEO-First AI Search Optimization       ║${NC}"
     echo -e "${BLUE}╚══════════════════════════════════════════╝${NC}"
     echo ""
 }
 
-print_success() { echo -e "${GREEN}✓ $1${NC}"; }
-print_warning() { echo -e "${YELLOW}⚠ $1${NC}"; }
-print_error()   { echo -e "${RED}✗ $1${NC}"; }
-print_info()    { echo -e "${BLUE}→ $1${NC}"; }
+print_success() {
+    echo -e "${GREEN}✓ $1${NC}"
+}
+
+print_warning() {
+    echo -e "${YELLOW}⚠ $1${NC}"
+}
+
+print_error() {
+    echo -e "${RED}✗ $1${NC}"
+}
+
+print_info() {
+    echo -e "${BLUE}→ $1${NC}"
+}
 
 cleanup() {
     rm -rf "$TEMP_DIR"
 }
+
 trap cleanup EXIT
 
-# Cross-platform in-place sed (GNU sed and BSD/macOS sed).
-# Writes a .bak sibling then removes it.
-sed_inplace() {
-    local pattern="$1"
-    local file="$2"
-    sed -i.bak "$pattern" "$file" && rm -f "${file}.bak"
+TARGET_NAMES=()
+TARGET_BASE_DIRS=()
+TARGET_SKILLS_DIRS=()
+TARGET_AGENTS_DIRS=()
+TARGET_INSTALL_DIRS=()
+
+add_target() {
+    local target_name="$1"
+    local target_base="$2"
+
+    TARGET_NAMES+=("$target_name")
+    TARGET_BASE_DIRS+=("$target_base")
+    TARGET_SKILLS_DIRS+=("${target_base}/skills")
+    TARGET_AGENTS_DIRS+=("${target_base}/agents")
+    TARGET_INSTALL_DIRS+=("${target_base}/skills/geo")
+}
+
+has_target() {
+    local candidate="$1"
+    local existing
+
+    [ "${#TARGET_NAMES[@]}" -eq 0 ] && return 1
+
+    for existing in "${TARGET_NAMES[@]}"; do
+        if [ "$existing" = "$candidate" ]; then
+            return 0
+        fi
+    done
+
+    return 1
+}
+
+configure_targets() {
+    local raw_targets normalized_targets
+    local token compact_token
+    local -a requested_targets
+
+    raw_targets="$1"
+    normalized_targets="$(printf '%s' "$raw_targets" | tr '[:upper:]' '[:lower:]')"
+    case "$normalized_targets" in
+        both)
+            normalized_targets="claude,codex"
+            ;;
+        all)
+            normalized_targets="claude,codex,qwen"
+            ;;
+    esac
+
+    IFS=',' read -r -a requested_targets <<< "$normalized_targets"
+    for token in "${requested_targets[@]}"; do
+        compact_token="${token//[[:space:]]/}"
+        [ -z "$compact_token" ] && continue
+
+        if has_target "$compact_token"; then
+            continue
+        fi
+
+        case "$compact_token" in
+            claude)
+                add_target "claude" "$CLAUDE_DIR"
+                ;;
+            codex)
+                add_target "codex" "$CODEX_DIR"
+                ;;
+            qwen)
+                add_target "qwen" "$QWEN_DIR"
+                ;;
+            *)
+                print_error "Invalid GEO_INSTALL_TARGET: ${GEO_INSTALL_TARGET}"
+                echo "  Valid values: claude, codex, qwen, both, all"
+                echo "  You can also pass a comma-separated list like: claude,qwen"
+                exit 1
+                ;;
+        esac
+    done
+
+    if [ "${#TARGET_NAMES[@]}" -eq 0 ]; then
+        print_error "No installation targets resolved from GEO_INSTALL_TARGET=${GEO_INSTALL_TARGET}"
+        exit 1
+    fi
 }
 
 main() {
@@ -67,6 +145,7 @@ main() {
     # ---- Check Prerequisites ----
     print_info "Checking prerequisites..."
 
+    # Check for Git
     if ! command -v git &> /dev/null; then
         print_error "Git is required but not installed."
         echo "  Install: https://git-scm.com/downloads"
@@ -74,14 +153,15 @@ main() {
     fi
     print_success "Git found: $(git --version)"
 
+    # Check for Python 3
     PYTHON_CMD=""
     if command -v python3 &> /dev/null; then
         PYTHON_CMD="python3"
     elif command -v python &> /dev/null; then
-        PY_VERSION=$(python --version 2>&1 | grep -oE '[0-9]+\.[0-9]+' | head -1)
-        if [ -n "$PY_VERSION" ]; then
-            MAJOR=$(echo "$PY_VERSION" | cut -d. -f1)
-            MINOR=$(echo "$PY_VERSION" | cut -d. -f2)
+        PYTHON_VERSION=$(python --version 2>&1 | grep -oE '[0-9]+\.[0-9]+' | head -1)
+        if [ -n "$PYTHON_VERSION" ]; then
+            MAJOR=$(echo "$PYTHON_VERSION" | cut -d. -f1)
+            MINOR=$(echo "$PYTHON_VERSION" | cut -d. -f2)
             if [ "$MAJOR" -ge 3 ] && [ "$MINOR" -ge 8 ]; then
                 PYTHON_CMD="python"
             fi
@@ -95,10 +175,48 @@ main() {
     fi
     print_success "Python found: $($PYTHON_CMD --version)"
 
-    if ! command -v claude &> /dev/null; then
-        print_warning "Claude Code CLI not found in PATH."
-        echo "  This tool requires Claude Code to function."
-        echo "  Install: npm install -g @anthropic-ai/claude-code"
+    # Select installation targets
+    configure_targets "$GEO_INSTALL_TARGET"
+
+    print_info "Installation target: ${GEO_INSTALL_TARGET}"
+
+    HAS_CLAUDE=false
+    HAS_CODEX=false
+    HAS_QWEN=false
+    if command -v claude &> /dev/null; then
+        HAS_CLAUDE=true
+        print_success "Claude Code CLI found"
+    fi
+    if command -v codex &> /dev/null; then
+        HAS_CODEX=true
+        print_success "Codex CLI found"
+    fi
+    if command -v qwen &> /dev/null; then
+        HAS_QWEN=true
+        print_success "Qwen Code CLI found"
+    fi
+
+    MISSING_TARGET_CLI=false
+    for i in "${!TARGET_NAMES[@]}"; do
+        target_name="${TARGET_NAMES[$i]}"
+        if [ "$target_name" = "claude" ] && [ "$HAS_CLAUDE" = false ]; then
+            print_warning "Claude Code CLI not found in PATH."
+            echo "  Install: npm install -g @anthropic-ai/claude-code"
+            MISSING_TARGET_CLI=true
+        fi
+        if [ "$target_name" = "codex" ] && [ "$HAS_CODEX" = false ]; then
+            print_warning "Codex CLI not found in PATH."
+            echo "  Install: https://github.com/openai/codex"
+            MISSING_TARGET_CLI=true
+        fi
+        if [ "$target_name" = "qwen" ] && [ "$HAS_QWEN" = false ]; then
+            print_warning "Qwen Code CLI not found in PATH."
+            echo "  Install: npm install -g @qwen-code/qwen-code@latest"
+            MISSING_TARGET_CLI=true
+        fi
+    done
+
+    if [ "$MISSING_TARGET_CLI" = true ]; then
         echo ""
         if [ "$INTERACTIVE" = true ]; then
             read -p "Continue installation anyway? (y/n): " -n 1 -r
@@ -109,28 +227,31 @@ main() {
         else
             print_info "Non-interactive mode — continuing anyway..."
         fi
-    else
-        print_success "Claude Code CLI found"
-    fi
-
-    # Detect uv for faster venv/install (optional, falls back to stdlib venv + pip)
-    USE_UV=false
-    if command -v uv &> /dev/null; then
-        USE_UV=true
-        print_success "'uv' detected — will use it for a faster install"
     fi
 
     # ---- Create Directories ----
     print_info "Creating directories..."
 
-    mkdir -p "$SKILLS_DIR" "$AGENTS_DIR" "$INSTALL_DIR"
-    mkdir -p "$INSTALL_DIR/scripts" "$INSTALL_DIR/schema" "$INSTALL_DIR/hooks"
+    for i in "${!TARGET_NAMES[@]}"; do
+        skills_dir="${TARGET_SKILLS_DIRS[$i]}"
+        agents_dir="${TARGET_AGENTS_DIRS[$i]}"
+        install_dir="${TARGET_INSTALL_DIRS[$i]}"
+
+        mkdir -p "$skills_dir"
+        mkdir -p "$agents_dir"
+        mkdir -p "$install_dir"
+        mkdir -p "$install_dir/scripts"
+        mkdir -p "$install_dir/schema"
+        mkdir -p "$install_dir/hooks"
+    done
 
     print_success "Directory structure created"
 
-    # ---- Resolve source directory (local checkout or clone) ----
+    # ---- Clone or Copy Repository ----
     print_info "Fetching GEO-SEO skill files..."
 
+    # Check if running from the repo directory (local install)
+    # BASH_SOURCE may be empty when piped via curl, so handle gracefully
     SCRIPT_DIR=""
     if [ -n "${BASH_SOURCE[0]:-}" ] && [ "${BASH_SOURCE[0]}" != "bash" ]; then
         SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || true
@@ -148,193 +269,109 @@ main() {
         SOURCE_DIR="${TEMP_DIR}/repo"
     fi
 
-    # ---- Install Main Skill ----
-    print_info "Installing main GEO skill..."
-    cp -r "$SOURCE_DIR/geo/"* "$INSTALL_DIR/"
-    print_success "Main skill installed → ${INSTALL_DIR}/"
+    SKILL_COUNT=$(find "$SOURCE_DIR/skills" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')
+    AGENT_COUNT=$(find "$SOURCE_DIR/agents" -maxdepth 1 -type f -name "*.md" | wc -l | tr -d ' ')
 
-    # ---- Install Sub-Skills ----
-    print_info "Installing sub-skills..."
-    SKILL_COUNT=0
-    for skill_dir in "$SOURCE_DIR/skills"/*/; do
-        if [ -d "$skill_dir" ]; then
-            skill_name=$(basename "$skill_dir")
-            target_dir="${SKILLS_DIR}/${skill_name}"
-            mkdir -p "$target_dir"
-            cp -r "$skill_dir"* "$target_dir/"
-            SKILL_COUNT=$((SKILL_COUNT + 1))
-            print_success "  ${skill_name}"
+    # ---- Install Assets ----
+    for i in "${!TARGET_NAMES[@]}"; do
+        target_name="${TARGET_NAMES[$i]}"
+        skills_dir="${TARGET_SKILLS_DIRS[$i]}"
+        agents_dir="${TARGET_AGENTS_DIRS[$i]}"
+        install_dir="${TARGET_INSTALL_DIRS[$i]}"
+
+        print_info "Installing assets for ${target_name}..."
+
+        # Main skill
+        cp -R "$SOURCE_DIR/geo/." "$install_dir/"
+
+        # Sub-skills
+        for skill_dir in "$SOURCE_DIR/skills"/*/; do
+            if [ -d "$skill_dir" ]; then
+                skill_name=$(basename "$skill_dir")
+                target_dir="${skills_dir}/${skill_name}"
+                mkdir -p "$target_dir"
+                cp -R "$skill_dir/." "$target_dir/"
+            fi
+        done
+
+        # Subagents
+        for agent_file in "$SOURCE_DIR/agents/"*.md; do
+            if [ -f "$agent_file" ]; then
+                cp "$agent_file" "$agents_dir/"
+            fi
+        done
+
+        # Utility scripts
+        if [ -d "$SOURCE_DIR/scripts" ]; then
+            cp -R "$SOURCE_DIR/scripts/." "$install_dir/scripts/"
+            chmod +x "$install_dir/scripts/"*.py 2>/dev/null || true
         fi
+
+        # Schema templates
+        if [ -d "$SOURCE_DIR/schema" ]; then
+            cp -R "$SOURCE_DIR/schema/." "$install_dir/schema/"
+        fi
+
+        # Hooks
+        if [ -d "$SOURCE_DIR/hooks" ] && [ "$(ls -A "$SOURCE_DIR/hooks" 2>/dev/null)" ]; then
+            cp -R "$SOURCE_DIR/hooks/." "$install_dir/hooks/"
+            chmod +x "$install_dir/hooks/"* 2>/dev/null || true
+        fi
+
+        print_success "Installed GEO skill to ${install_dir}/"
     done
-    echo "  → ${SKILL_COUNT} sub-skills installed"
 
-    # ---- Install Agents ----
-    print_info "Installing subagents..."
-    AGENT_COUNT=0
-    for agent_file in "$SOURCE_DIR/agents/"*.md; do
-        if [ -f "$agent_file" ]; then
-            cp "$agent_file" "$AGENTS_DIR/"
-            AGENT_COUNT=$((AGENT_COUNT + 1))
-            print_success "  $(basename "$agent_file")"
-        fi
-    done
-    echo "  → ${AGENT_COUNT} subagents installed"
+    # ---- Install Python Dependencies ----
+    print_info "Installing Python dependencies..."
 
-    # ---- Install Scripts ----
-    print_info "Installing utility scripts..."
-    if [ -d "$SOURCE_DIR/scripts" ]; then
-        cp -r "$SOURCE_DIR/scripts/"* "$INSTALL_DIR/scripts/"
-        print_success "Scripts installed → ${INSTALL_DIR}/scripts/"
-    fi
-
-    # ---- Install Schema Templates ----
-    print_info "Installing schema templates..."
-    if [ -d "$SOURCE_DIR/schema" ]; then
-        cp -r "$SOURCE_DIR/schema/"* "$INSTALL_DIR/schema/"
-        print_success "Schema templates installed → ${INSTALL_DIR}/schema/"
-    fi
-
-    # ---- Install Hooks ----
-    if [ -d "$SOURCE_DIR/hooks" ] && [ "$(ls -A "$SOURCE_DIR/hooks" 2>/dev/null)" ]; then
-        print_info "Installing hooks..."
-        cp -r "$SOURCE_DIR/hooks/"* "$INSTALL_DIR/hooks/"
-        chmod +x "$INSTALL_DIR/hooks/"* 2>/dev/null || true
-        print_success "Hooks installed → ${INSTALL_DIR}/hooks/"
-    fi
-
-    # ---- Create Virtual Environment ----
-    print_info "Creating isolated Python environment → ${VENV_DIR}"
-
-    # If an old venv is lying around from a previous install, replace it.
-    rm -rf "$VENV_DIR"
-
-    if [ "$USE_UV" = true ]; then
-        uv venv "$VENV_DIR" --python "$PYTHON_CMD" --quiet || {
-            print_error "uv venv creation failed."
-            exit 1
-        }
-    else
-        if ! $PYTHON_CMD -m venv "$VENV_DIR" 2>/dev/null; then
-            print_error "Failed to create virtual environment."
-            echo ""
-            echo "  Your Python may be missing the 'venv' module. Try one of:"
-            echo "    • Debian/Ubuntu:  sudo apt install python3-venv"
-            echo "    • Fedora/RHEL:    sudo dnf install python3-virtualenv"
-            echo "    • Install 'uv':   https://docs.astral.sh/uv/  (no system packages needed)"
-            exit 1
-        fi
-    fi
-    print_success "Virtual environment created"
-
-    # ---- Install Python Dependencies into the venv ----
-    print_info "Installing Python dependencies into venv..."
-
-    if [ ! -f "$SOURCE_DIR/requirements.txt" ]; then
-        print_warning "requirements.txt missing — skipping dependency install."
-    elif [ "$USE_UV" = true ]; then
-        uv pip install --python "$VENV_PY" -r "$SOURCE_DIR/requirements.txt" --quiet || {
-            print_error "Failed to install dependencies via uv."
-            exit 1
-        }
-    else
-        "$VENV_PY" -m pip install --upgrade pip --quiet
-        "$VENV_PY" -m pip install -r "$SOURCE_DIR/requirements.txt" --quiet || {
-            print_error "Failed to install dependencies."
-            exit 1
+    if [ -f "$SOURCE_DIR/requirements.txt" ]; then
+        $PYTHON_CMD -m pip install -r "$SOURCE_DIR/requirements.txt" --quiet 2>/dev/null && {
+            print_success "Python dependencies installed"
+        } || {
+            print_warning "Some Python dependencies failed to install."
+            echo "  Run manually: $PYTHON_CMD -m pip install -r requirements.txt"
+            for install_dir in "${TARGET_INSTALL_DIRS[@]}"; do
+                cp "$SOURCE_DIR/requirements.txt" "$install_dir/"
+            done
         }
     fi
-    print_success "Dependencies installed (isolated — nothing on system Python)"
 
-    # Keep a copy of requirements.txt next to the venv for reference.
-    cp "$SOURCE_DIR/requirements.txt" "$INSTALL_DIR/" 2>/dev/null || true
-
-    # ---- Rewrite script shebangs to the venv interpreter ----
-    print_info "Pinning script shebangs to venv interpreter..."
-    SHEBANG_COUNT=0
-    for f in "$INSTALL_DIR/scripts/"*.py; do
-        [ -f "$f" ] || continue
-        sed_inplace "1s|^#!.*|#!${VENV_PY}|" "$f"
-        chmod +x "$f"
-        SHEBANG_COUNT=$((SHEBANG_COUNT + 1))
-    done
-    print_success "${SHEBANG_COUNT} script(s) pinned to venv"
-
-    # ---- Patch skill & agent markdown references ----
-    # Strategy:
-    #   1. "python3 ~/.claude/skills/geo/scripts/"  →  "~/.claude/skills/geo/scripts/"
-    #      (scripts now self-execute via their shebang)
-    #   2. bare "python3 -c " / "python3 -m "  →  "<venv>/python3 -c " / " -m "
-    #      (inline snippets still need the venv interpreter for requests/etc.)
-    print_info "Rewriting skill & agent references to use the venv..."
-
-    patch_md() {
-        local f="$1"
-        sed_inplace 's|python3 ~/\.claude/skills/geo/scripts/|~/.claude/skills/geo/scripts/|g' "$f"
-        sed_inplace "s|python3 -c |${VENV_MD_PY} -c |g" "$f"
-        sed_inplace "s|python3 -m |${VENV_MD_PY} -m |g" "$f"
-    }
-
-    PATCH_COUNT=0
-    for f in "$INSTALL_DIR/SKILL.md" "$SKILLS_DIR"/geo-*/SKILL.md "$AGENTS_DIR"/geo-*.md; do
-        if [ -f "$f" ]; then
-            patch_md "$f"
-            PATCH_COUNT=$((PATCH_COUNT + 1))
-        fi
-    done
-    print_success "${PATCH_COUNT} markdown file(s) rewritten"
-
-    # ---- Optional: Install Playwright browsers ----
+    # ---- Optional: Install Playwright ----
     if [ "$INTERACTIVE" = true ]; then
         echo ""
-        read -p "Install Playwright browsers for screenshots? (y/n): " -n 1 -r
+        read -p "Install Playwright for screenshots? (y/n): " -n 1 -r
         echo ""
         if [[ $REPLY =~ ^[Yy]$ ]]; then
-            print_info "Installing Playwright Chromium into venv..."
-            if "$VENV_PY" -m playwright install chromium 2>/dev/null; then
+            print_info "Installing Playwright browsers..."
+            $PYTHON_CMD -m playwright install chromium 2>/dev/null && {
                 print_success "Playwright Chromium installed"
-            else
-                print_warning "Playwright install failed — screenshots won't be available."
-                echo "  Retry: ${VENV_PY} -m playwright install chromium"
-            fi
+            } || {
+                print_warning "Playwright installation failed. Screenshots won't be available."
+            }
         fi
     else
-        print_info "Skipping Playwright (non-interactive). Run later:"
-        echo "    ${VENV_PY} -m playwright install chromium"
+        print_info "Skipping Playwright (non-interactive mode). Install later with: python3 -m playwright install chromium"
     fi
 
     # ---- Verify Installation ----
     echo ""
     print_info "Verifying installation..."
+
     VERIFY_OK=true
 
-    verify() {
-        local label="$1"
-        shift
-        if "$@"; then
-            print_success "$label"
-        else
-            print_error "$label missing"
-            VERIFY_OK=false
-        fi
-    }
+    for i in "${!TARGET_NAMES[@]}"; do
+        target_name="${TARGET_NAMES[$i]}"
+        skills_dir="${TARGET_SKILLS_DIRS[$i]}"
+        agents_dir="${TARGET_AGENTS_DIRS[$i]}"
+        install_dir="${TARGET_INSTALL_DIRS[$i]}"
 
-    # Count agent files via glob (no ls parsing).
-    agent_count=0
-    for f in "$AGENTS_DIR"/geo-*.md; do
-        [ -f "$f" ] && agent_count=$((agent_count + 1))
+        print_info "Verification (${target_name})..."
+        [ -f "$install_dir/SKILL.md" ] && print_success "Main skill file" || { print_error "Main skill file missing"; VERIFY_OK=false; }
+        [ -d "$skills_dir/geo-audit" ] && print_success "Sub-skills directory" || { print_error "Sub-skills missing"; VERIFY_OK=false; }
+        [ "$(find "$agents_dir" -maxdepth 1 -type f -name "geo-*.md" | wc -l | tr -d ' ')" -gt 0 ] && print_success "Agent files" || { print_error "Agent files missing"; VERIFY_OK=false; }
+        [ -d "$install_dir/scripts" ] && print_success "Utility scripts" || { print_error "Scripts missing"; VERIFY_OK=false; }
+        [ -d "$install_dir/schema" ] && print_success "Schema templates" || { print_error "Schema templates missing"; VERIFY_OK=false; }
     done
-
-    verify "Main skill file"       test -f "$INSTALL_DIR/SKILL.md"
-    verify "Sub-skills directory"  test -d "$SKILLS_DIR/geo-audit"
-    verify "Agent files"           test "$agent_count" -gt 0
-    verify "Utility scripts"       test -d "$INSTALL_DIR/scripts"
-    verify "Schema templates"      test -d "$INSTALL_DIR/schema"
-    verify "Venv interpreter"      test -x "$VENV_PY"
-
-    if [ "$VERIFY_OK" = false ]; then
-        echo ""
-        print_warning "One or more files are missing. The install may be incomplete."
-    fi
 
     # ---- Print Summary ----
     echo ""
@@ -342,21 +379,33 @@ main() {
     echo -e "${GREEN}║        Installation Complete!             ║${NC}"
     echo -e "${GREEN}╚══════════════════════════════════════════╝${NC}"
     echo ""
-    echo "  Installed to: ${INSTALL_DIR}"
-    echo "  Venv:         ${VENV_DIR}"
-    echo "  Skills:       ${SKILL_COUNT} sub-skills"
-    echo "  Agents:       ${AGENT_COUNT} subagents"
+    echo "  Targets:      ${TARGET_NAMES[*]}"
+    for i in "${!TARGET_NAMES[@]}"; do
+        echo "  Installed to: ${TARGET_INSTALL_DIRS[$i]}"
+    done
+    echo "  Skills:       ${SKILL_COUNT} sub-skills per target"
+    echo "  Agents:       ${AGENT_COUNT} subagents per target"
     echo ""
     echo -e "${BLUE}Quick Start:${NC}"
-    echo "  Open Claude Code and try:"
+    echo "  Claude Code:"
+    echo "    /geo audit https://site.com"
+    echo "    /geo quick https://site.com"
+    echo "    /geo citability https://site.com/blog/article"
     echo ""
-    echo "    /geo audit https://example.com"
-    echo "    /geo quick https://example.com"
-    echo "    /geo citability https://example.com/blog/article"
-    echo "    /geo crawlers https://example.com"
-    echo "    /geo report https://example.com"
+    echo "  Codex CLI (prompt examples):"
+    echo "    Restart Codex if it was already open after installing the skill."
+    echo "    Do not use /geo slash commands in Codex."
+    echo "    Use \$geo and run a GEO audit for https://site.com"
+    echo "    Use \$geo and run a quick GEO snapshot for https://site.com"
     echo ""
-    echo -e "${BLUE}Available Commands:${NC}"
+    echo "  Qwen Code:"
+    echo "    First run may require Qwen OAuth authentication."
+    echo "    qwen"
+    echo "    /skills geo"
+    echo "    geo"
+    echo "    Run a GEO audit for https://site.com"
+    echo ""
+    echo -e "${BLUE}Claude Slash Commands:${NC}"
     echo "    /geo audit <url>      Full GEO + SEO audit"
     echo "    /geo quick <url>      60-second visibility snapshot"
     echo "    /geo citability <url> AI citation readiness score"
@@ -372,6 +421,10 @@ main() {
     echo ""
     echo "  Documentation: https://github.com/zubair-trabzada/geo-seo-claude"
     echo ""
+
+    if [ "$VERIFY_OK" = false ]; then
+        exit 1
+    fi
 }
 
 main "$@"
